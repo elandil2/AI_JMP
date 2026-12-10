@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { fitMapView, parseDurationHours } from './tripDocument';
+import { fitMapView, parseDurationHours, pdfFileTitle } from './tripDocument';
 
 test('map view fits the whole route: a cross-country trip zooms out more than a regional one', () => {
   const izmir = { lat: 38.62, lng: 27.12 }, van = { lat: 38.50, lng: 43.37 }, eskisehir = { lat: 39.77, lng: 30.52 };
@@ -20,4 +20,10 @@ test('durations parse in both the current and the older format', () => {
   assert.equal(parseDurationHours('3s 15dk'), 3.25);
   assert.equal(parseDurationHours('45 dk'), 0.75);
   assert.equal(parseDurationHours(''), undefined);
+});
+
+test('PDF file title is "Güvenli Sürüş - destination - yyyyMMddHHmm" in Turkey time', () => {
+  assert.equal(pdfFileTitle('samsun', 'ilkadım', '2026-12-11T05:30:00.000Z'), 'Güvenli Sürüş - Samsun ilkadım - 202612110830');
+  assert.equal(pdfFileTitle('istanbul', '', '2026-12-31T22:05:00.000Z'), 'Güvenli Sürüş - İstanbul - 202701010105');
+  assert.equal(pdfFileTitle('ankara', 'A/B: test', '2026-12-11T05:30:00.000Z'), 'Güvenli Sürüş - Ankara A B test - 202612110830');
 });

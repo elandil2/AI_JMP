@@ -103,3 +103,19 @@ export function fitMapView(points: Array<{ lat: number; lng: number }>, w: numbe
   const centerY = (minY + maxY) / 2 + (topCropPx / 2) / pxPerRad;
   return { lat: Number(fromY(centerY).toFixed(4)), lng: Number(((minX + maxX) / 2).toFixed(4)), zoom };
 }
+
+/**
+ * Browser "Save as PDF" uses the page title as the file name:
+ * "Güvenli Sürüş - <varış yeri> - <yyyyAAggSSdd>" (Turkey time of `iso`).
+ */
+export function pdfFileTitle(destinationCity: string, destinationCounty: string | undefined, iso: string | undefined | null) {
+  const cap = (text: string) => text.charAt(0).toLocaleUpperCase('tr-TR') + text.slice(1);
+  const place = [cap(destinationCity.trim()), (destinationCounty ?? '').trim()].filter(Boolean).join(' ')
+    .replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const date = iso ? new Date(iso) : new Date();
+  const valid = Number.isFinite(date.getTime()) ? date : new Date();
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Europe/Istanbul', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+  }).formatToParts(valid).map(p => [p.type, p.value]));
+  return `Güvenli Sürüş - ${place} - ${parts.year}${parts.month}${parts.day}${parts.hour}${parts.minute}`;
+}

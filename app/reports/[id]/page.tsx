@@ -13,6 +13,7 @@ import { RouteSchematic } from "@/components/RouteSchematic";
 import { RouteTimeline } from "@/components/RouteTimeline";
 import { ReportSources } from "@/components/ReportSources";
 import { publicReportUrl } from "@/lib/publicReportUrl";
+import { pdfFileTitle } from "@/lib/tripDocument";
 import { analysisVias, type RouteAnalysis } from "@/types";
 import { getReportStatusKind, reportStatusLabel, reportStatusMessage, shouldPollReport } from "@/lib/reportStatus";
 
@@ -67,6 +68,11 @@ export default function OperatorReportPage() {
   useEffect(() => {
     fetchReport();
   }, [id]);
+
+  // "Save as PDF" names the file after the page title.
+  useEffect(() => {
+    if (report) document.title = pdfFileTitle(report.destination_city, report.destination_county, report.created_at);
+  }, [report]);
 
   useEffect(() => {
     if (report && shouldPollReport(report)) {

@@ -10,6 +10,7 @@ import { RouteSchematic } from "@/components/RouteSchematic";
 import { RouteTimeline } from "@/components/RouteTimeline";
 import { ReportSources } from "@/components/ReportSources";
 import { analysisVias, type RouteAnalysis } from "@/types";
+import { pdfFileTitle } from "@/lib/tripDocument";
 import { getReportStatusKind, reportStatusMessage, shouldPollReport } from "@/lib/reportStatus";
 
 type PublicReport = {
@@ -36,6 +37,11 @@ export default function PublicReportPage() {
   const [report, setReport] = useState<PublicReport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+
+  // "Save as PDF" names the file after the page title.
+  useEffect(() => {
+    if (report?.destination_city) document.title = pdfFileTitle(report.destination_city, report.destination_county, report.created_at);
+  }, [report]);
 
   const fetchReport = async (isPolling = false) => {
     if (!slug) return;

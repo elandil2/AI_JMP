@@ -5,7 +5,7 @@ import { useParams } from "next/navigation";
 import { Printer } from "lucide-react";
 import { authFetch } from "@/lib/apiClient";
 import { publicReportUrl } from "@/lib/publicReportUrl";
-import { buildTripDocument, fitMapView, formatClock } from "@/lib/tripDocument";
+import { buildTripDocument, fitMapView, formatClock, pdfFileTitle } from "@/lib/tripDocument";
 import { analysisVias, type RouteAnalysis } from "@/types";
 
 // Short, signable trip document (2–3 A4 pages) built from the saved report. Plain tables instead of report cards.
@@ -40,6 +40,11 @@ export default function TripDocumentPage() {
       .then(async res => { if (!res.ok) throw new Error(); setReport((await res.json()).report); })
       .catch(() => setError("Rapor yüklenemedi. Giriş yaptığınızdan emin olun."));
   }, [params?.id]);
+
+  // "Save as PDF" names the file after the page title.
+  useEffect(() => {
+    if (report) document.title = pdfFileTitle(report.destination_city, report.destination_county, report.created_at);
+  }, [report]);
 
   if (error) return <p className="p-8 text-sm text-rose-700">{error}</p>;
   if (!report) return <p className="p-8 text-sm text-slate-500">Yükleniyor…</p>;
