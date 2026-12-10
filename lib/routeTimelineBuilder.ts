@@ -37,7 +37,9 @@ export function buildRouteTimeline(
       : stage === 'end'
         ? `Planlanan varış · ${node.distanceFromStart} · başlangıçtan ${node.timeFromStart}.`
         : stage === 'break'
-          ? `${node.distanceFromStart} civarında mola/dinlenme planı. Tesis veya park uygunluğu ayrıca seçilmelidir.`
+          ? node.rawType === 'ceva_safe_rest_area'
+            ? `${node.distanceFromStart} · CEVA güvenli mola alanı (GV F 34)${node.detail ? ` · ${node.detail}` : ''}. Alanın yönü ve girişi teyit edilmeli.`
+            : `${node.distanceFromStart} civarında mola/dinlenme planı. Tesis veya park uygunluğu ayrıca seçilmelidir.`
           : `Google Maps güzergâh geçişi · ${node.distanceFromStart} · başlangıçtan ${node.timeFromStart}.${night ? ' Gece geçişi planlanıyor; görüş ve dinlenme durumunu kontrol edin.' : ''}`;
     const km = stage === 'start' ? 0 : parseKm(node.distanceFromStart);
     return { event: { id: `maps-stage-${index}`, title: node.name, description, type: stage }, hours, km, order: index * 2 };

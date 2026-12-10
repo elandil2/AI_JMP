@@ -11,7 +11,7 @@ import type { RouteAnalysis } from "@/types";
 
 export const maxDuration = 300;
 
-type RawRow = { originCity: string; originCounty?: string; destinationCity: string; destinationCounty?: string; originLat?: number; originLng?: number; viaCity?: string; viaCounty?: string; driverHasExtension?: boolean; operation?: "total" };
+type RawRow = { originCity: string; originCounty?: string; destinationCity: string; destinationCounty?: string; originLat?: number; originLng?: number; viaCity?: string; viaCounty?: string; driverHasExtension?: boolean; operation?: "total"; weatherModel?: string };
 type UsageEvent = Record<string, unknown>;
 
 const asNumber = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value : typeof value === "string" && value.trim() !== "" && Number.isFinite(Number(value)) ? Number(value) : null;
@@ -140,7 +140,7 @@ export async function POST(_: Request, { params }: { params: Promise<{ id: strin
     if ((provider === "gemini" && (tokenCost === null || searchCost === null)) || (provider === "maps" && mapsCost === null)) unknownTelemetryCost = true;
     const routeSource = event.routeSource === "maps" ? "maps" : event.routeSource === "gemini_fallback" ? "gemini_fallback" : "unavailable";
     try {
-      const { error } = await supabase.from("generation_events").insert({ batch_id: batch.id, batch_item_id: claimed.id, report_id: report.id, attempt_id: attemptId, provider, stage: typeof event.stage === "string" ? event.stage.slice(0, 100) : "analysis", model: batch.model, outcome: event.outcome === "error" ? "error" : "ok", duration_ms: asNumber(event.durationMs ?? event.duration_ms), prompt_tokens: asNumber(event.promptTokens ?? event.prompt_tokens), candidate_tokens: asNumber(event.candidateTokens ?? event.candidate_tokens), thoughts_tokens: asNumber(event.thoughtsTokens ?? event.thoughts_tokens), cached_tokens: asNumber(event.cachedTokens ?? event.cached_tokens), tool_prompt_tokens: asNumber(event.toolPromptTokens ?? event.tool_prompt_tokens), search_query_count: asNumber(event.searchQueryCount ?? event.search_query_count), source_count: asNumber(event.sourceCount ?? event.source_count), token_cost_usd: tokenCost, search_cost_usd: searchCost, maps_cost_usd: mapsCost, route_source: routeSource, error_code: typeof event.errorCode === "string" ? event.errorCode.slice(0, 100) : null });
+      const { error } = await supabase.from("generation_events").insert({ batch_id: batch.id, batch_item_id: claimed.id, report_id: report.id, attempt_id: attemptId, provider, stage: typeof event.stage === "string" ? event.stage.slice(0, 100) : "analysis", model: provider === "gemini" && typeof event.model === "string" ? event.model : batch.model, outcome: event.outcome === "error" ? "error" : "ok", duration_ms: asNumber(event.durationMs ?? event.duration_ms), prompt_tokens: asNumber(event.promptTokens ?? event.prompt_tokens), candidate_tokens: asNumber(event.candidateTokens ?? event.candidate_tokens), thoughts_tokens: asNumber(event.thoughtsTokens ?? event.thoughts_tokens), cached_tokens: asNumber(event.cachedTokens ?? event.cached_tokens), tool_prompt_tokens: asNumber(event.toolPromptTokens ?? event.tool_prompt_tokens), search_query_count: asNumber(event.searchQueryCount ?? event.search_query_count), source_count: asNumber(event.sourceCount ?? event.source_count), token_cost_usd: tokenCost, search_cost_usd: searchCost, maps_cost_usd: mapsCost, route_source: routeSource, error_code: typeof event.errorCode === "string" ? event.errorCode.slice(0, 100) : null });
       if (error) throw new Error(error.message);
       telemetryWrites += 1;
     } catch (error) {
@@ -157,7 +157,8 @@ export async function POST(_: Request, { params }: { params: Promise<{ id: strin
     const options = {
       useTolls: batch.use_tolls, departureTime: batch.departure_time ?? undefined, model: batch.model, onUsage,
       ...(stopCoords ? { stopCoords, stopName } : {}),
-      ...(row.driverHasExtension === false ? { maxExtendedDays: 0 } : {})
+      ...(row.driverHasExtension === false ? { maxExtendedDays: 0 } : {}),
+      ...(typeof row.weatherModel === "string" ? { weatherModel: row.weatherModel } : {})
     };
     const analysis: RouteAnalysis = sanitizeAnalysis(await analyzeRoute(originLabel, destinationLabel, originCoords, destCoords, options));
     assertPublishableRoute(analysis);

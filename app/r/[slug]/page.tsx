@@ -9,7 +9,7 @@ import { CriticalPointsTable } from "@/components/CriticalPointsTable";
 import { RouteSchematic } from "@/components/RouteSchematic";
 import { RouteTimeline } from "@/components/RouteTimeline";
 import { ReportSources } from "@/components/ReportSources";
-import type { RouteAnalysis } from "@/types";
+import { analysisVias, type RouteAnalysis } from "@/types";
 import { getReportStatusKind, reportStatusMessage, shouldPollReport } from "@/lib/reportStatus";
 
 type PublicReport = {
@@ -89,8 +89,8 @@ export default function PublicReportPage() {
     : encodeURIComponent(destLabel);
 
   // The route-shaping via point drives the corridor; older reports fall back to Gemini's rest suggestions.
-  const via = report?.analysis?.via;
-  const routeWaypoints: string[] = via ? [`${via.lat},${via.lng}`] : breakPoints.map(bp => bp.coordinate.trim());
+  const vias = analysisVias(report?.analysis);
+  const routeWaypoints: string[] = vias.length ? vias.map(v => `${v.lat},${v.lng}`) : breakPoints.map(bp => bp.coordinate.trim());
   const waypointsEmbed = routeWaypoints.length > 0 ? routeWaypoints.join("+to:") + "+to:" : "";
 
   const mapEmbedUrl =
@@ -110,7 +110,7 @@ export default function PublicReportPage() {
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
           <div className="space-y-1">
             <p className="text-xs uppercase tracking-[0.2em] text-slate-500 font-semibold">Sürücü Görünümü</p>
-            <h1 className="text-2xl font-bold text-slate-900">{report ? `${originLabel} → ${destLabel}${via ? ` (${via.name} üzerinden)` : ""}` : "Rapor"}</h1>
+            <h1 className="text-2xl font-bold text-slate-900">{report ? `${originLabel} → ${destLabel}${vias.length ? ` (${vias.map(v => v.name).join(" ve ")} üzerinden)` : ""}` : "Rapor"}</h1>
           </div>
 
           {report && hasAnalysis && (

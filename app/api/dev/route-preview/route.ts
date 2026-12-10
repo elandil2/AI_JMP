@@ -5,6 +5,7 @@ import { mapsTiming } from "@/lib/routeTiming";
 import { buildRouteTimeline } from "@/lib/routeTimelineBuilder";
 import { auditBreakPlan } from "@/lib/breakPlanAudit";
 import { analyzeRoute } from "@/services/geminiService";
+import { loadSafeRestAreas } from "@/lib/safeRestAreas";
 import type { RouteAnalysis } from "@/types";
 
 /**
@@ -48,12 +49,13 @@ export async function POST(request: Request) {
 
     const maps = await getDirections(origin, destination, { useTolls: true, stopCoords: via, departureTime: departure });
     if (!maps) return NextResponse.json({ error: "Google rota alınamadı (anahtar veya Routes API yetkisi)." }, { status: 502 });
-    const timing = mapsTiming(maps, { maxExtendedDays, departureTime: departure });
-    const plan = buildMapsRoutePlan(maps, { originName, destinationName, maxExtendedDays });
+    const restAreas = await loadSafeRestAreas();
+    const timing = mapsTiming(maps, { maxExtendedDays, departureTime: departure, restAreas });
+    const plan = buildMapsRoutePlan(maps, { originName, destinationName, maxExtendedDays, restAreas });
     auditInput = { totalKm: maps.distance.value / 1000, drivingHours: timing.drivingHours, extendedDays: timing.schedule.extendedDays };
     breakPoints = plan.breakTargets.map(target => ({
       kind: target.kind, km: Math.round(target.thresholdDistanceMeters / 1000),
-      lat: target.coordinate?.lat, lng: target.coordinate?.lng, label: target.name
+      lat: target.coordinate?.lat, lng: target.coordinate?.lng, label: target.name, restArea: target.restArea?.name
     }));
 
     if (body.mode === "full") {

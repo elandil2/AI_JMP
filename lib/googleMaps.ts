@@ -46,7 +46,8 @@ export interface DirectionStep {
 
 export interface DirectionsOptions {
   useTolls?: boolean;
-  stopCoords?: string;    // "lat,lng" for waypoint
+  stopCoords?: string;    // "lat,lng" for waypoint (legacy single via)
+  viaCoords?: string[];   // "lat,lng" waypoints in driving order; wins over stopCoords
   departureTime?: Date;
   mode?: 'driving' | 'walking' | 'bicycling' | 'transit';
   onUsage?: (event: GenerationEvent) => Promise<void> | void;
@@ -148,6 +149,7 @@ export async function getDirections(
   let failure: string | undefined;
   let failureCode: string | undefined;
   try {
+    const intermediates = options.viaCoords?.length ? options.viaCoords : options.stopCoords ? [options.stopCoords] : [];
     const body: Record<string, unknown> = {
       origin: toWaypoint(originCoords),
       destination: toWaypoint(destCoords),
@@ -156,7 +158,7 @@ export async function getDirections(
       units: 'METRIC',
       // Truck-specific: avoid ferries typically
       routeModifiers: { avoidFerries: true, ...(options.useTolls === false ? { avoidTolls: true } : {}) },
-      ...(options.stopCoords ? { intermediates: [{ ...toWaypoint(options.stopCoords), via: true }] } : {}),
+      ...(intermediates.length ? { intermediates: intermediates.map(coords => ({ ...toWaypoint(coords), via: true })) } : {}),
       ...(travelMode === 'DRIVE' ? { routingPreference: trafficAware ? 'TRAFFIC_AWARE' : 'TRAFFIC_UNAWARE' } : {})
     };
     // Routes API rejects past departure times; omitting it means "now".

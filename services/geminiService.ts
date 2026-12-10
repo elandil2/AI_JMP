@@ -4,10 +4,12 @@ import { getDirections, type DirectionsResult } from '../lib/googleMaps';
 import { mapsTiming, reconcileSchematic } from '../lib/routeTiming';
 import { checkCoordinateAgainstRoute } from '../lib/routeGeometry';
 import type { SummaryStats } from '../types';
-import { resolveGeminiModel, type GeminiModel } from '../lib/aiModels';
+import { MAX_VIA_POINTS, type ViaPoint } from '../types';
+import { DEFAULT_WEATHER_MODEL, resolveGeminiModel, type GeminiModel } from '../lib/aiModels';
 import { parseJsonResponse, validateCriticalAnalysis, validateRouteFallback, validateWeatherResults } from '../lib/analysisValidation';
 import { estimateGeminiUsageCost } from '../lib/usageCost';
 import { buildMapsRoutePlan } from '../lib/mapsRoutePlan';
+import { loadSafeRestAreas } from '../lib/safeRestAreas';
 import { reverseGeocodeRouteCheckpoints } from '../lib/mapboxGeocoding';
 import { retrieveMapboxDrivingIncidents } from '../lib/mapboxIncidents';
 import { aggregateRouteWarnings } from '../lib/riskAggregation';
@@ -146,14 +148,15 @@ const routeAgent = async (ai: GeminiClient, model: GeminiModel, origin: string, 
   let mapsData: DirectionsResult | null = null;
   if (originCoords && destCoords) {
     mapsData = await getDirections(originCoords, destCoords, {
-      useTolls: options?.useTolls, stopCoords: options?.stopCoords,
+      useTolls: options?.useTolls, viaCoords: viaPoints(options).map(v => `${v.lat},${v.lng}`),
       departureTime: options?.departureTime ? new Date(options.departureTime) : new Date(), onUsage: options?.onUsage
     });
   }
   if (mapsData) {
     const maxExtendedDays = options?.maxExtendedDays;
-    const timing = mapsTiming(mapsData, { departureTime: options?.departureTime ?? new Date(), maxExtendedDays });
-    const routePlan = buildMapsRoutePlan(mapsData, { originName: origin, destinationName: destination, maxExtendedDays });
+    const restAreas = options?.restAreas ?? await loadSafeRestAreas();
+    const timing = mapsTiming(mapsData, { departureTime: options?.departureTime ?? new Date(), maxExtendedDays, restAreas });
+    const routePlan = buildMapsRoutePlan(mapsData, { originName: origin, destinationName: destination, maxExtendedDays, restAreas });
     const stride = Math.max(1, Math.ceil(mapsData.steps.length / 40));
     const routeSteps = mapsData.steps.filter((_, index) => index % stride === 0)
       .map(step => step.instruction).filter(Boolean).join(' · ').slice(0, 3500);
@@ -230,11 +233,19 @@ const criticalAnalysisAgent = async (ai: GeminiClient, model: GeminiModel, route
   return generateWithTelemetry(ai, { model, contents: prompt, config: { tools: [{ googleSearch: {} }] } }, 'critical', model, value => validateCriticalAnalysis(value, { dropInvalidPoints: true }), options);
 };
 
-const viaPoint = (options?: RouteOptions) => {
+const legacyViaPoint = (options?: RouteOptions): ViaPoint | undefined => {
   const [lat, lng] = (options?.stopCoords ?? '').split(',').map(part => Number(part.trim()));
   return Number.isFinite(lat) && Number.isFinite(lng) && options?.stopCoords
     ? { name: options.stopName?.trim() || options.stopCoords, lat, lng }
     : undefined;
+};
+
+/** Route-shaping waypoints in driving order: `vias` when given, else the legacy single stop. */
+const viaPoints = (options?: RouteOptions): ViaPoint[] => {
+  const list = options?.vias?.length
+    ? options.vias.filter(v => Number.isFinite(v.lat) && Number.isFinite(v.lng)).map(v => ({ name: v.name?.trim() || `${v.lat},${v.lng}`, lat: v.lat, lng: v.lng }))
+    : [legacyViaPoint(options)].filter((v): v is ViaPoint => Boolean(v));
+  return list.slice(0, MAX_VIA_POINTS);
 };
 
 export const analyzeRoute = async (originName: string, destinationName: string, originCoords?: string, destCoords?: string, options?: RouteOptions): Promise<RouteAnalysis> => {
@@ -312,7 +323,9 @@ export const analyzeRoute = async (originName: string, destinationName: string, 
   namedCheckpoints.forEach(point => locations.push({ name: point.name, role: 'waypoint', timeOffset: point.timeOffsetHours, coordinate: `${point.coordinate.lat},${point.coordinate.lng}` }));
   locations.push({ name: destinationName, role: 'destination', timeOffset: routeData.estimatedArrivalHours, coordinate: destCoords });
 
-  const weatherResult = await weatherAgent(ai, model, locations, options)
+  // No model chosen → default "karma" pairing; a chosen model also writes weather unless weatherModel is set.
+  const weatherModel = options?.weatherModel ? resolveGeminiModel(options.weatherModel) : options?.model ? model : DEFAULT_WEATHER_MODEL;
+  const weatherResult = await weatherAgent(ai, weatherModel, locations, options)
     .catch(() => ({ data: [] as WeatherInfo[], sources: [] as GroundingChunk[] }));
   const weatherResults = weatherResult.data;
   const locationKey = (name: string) => name.toLocaleLowerCase('tr-TR').replace(/[^\p{L}\p{N}]/gu, '');
@@ -366,7 +379,10 @@ export const analyzeRoute = async (originName: string, destinationName: string, 
           const target = breakTargets[breakIndex++];
           if (target) {
             const nearest = target.coordinate ? findNearestLocation(target.coordinate.lat, target.coordinate.lng) : null;
-            const placeStr = nearest ? formatLocationName(nearest.county, nearest.city) : `${node.distanceFromStart} civarı`;
+            const area = target.restArea;
+            const placeStr = area
+              ? `${area.name}${area.city ? `, ${area.city}` : ''}`
+              : nearest ? formatLocationName(nearest.county, nearest.city) : `${node.distanceFromStart} civarı`;
             const restLabel = target.kind === 'daily_rest' ? '11 sa Günlük Dinlenme' : '45 dk Mola';
             const wholeHours = Math.floor(target.driveThresholdHours);
             const minutes = Math.round((target.driveThresholdHours % 1) * 60);
@@ -431,7 +447,9 @@ export const analyzeRoute = async (originName: string, destinationName: string, 
     }
   }
 
-  let timeline = allPoints.length > 0 && Array.isArray(analysis.timeline) && analysis.timeline.length > 2
+  // With a Maps plan the engine owns rests, so the timeline is always built from the schematic
+  // (Gemini is told not to add rests). Gemini's own timeline is only a fallback without Maps.
+  let timeline = !routeData.routePlan && allPoints.length > 0 && Array.isArray(analysis.timeline) && analysis.timeline.length > 2
     ? analysis.timeline
     : buildRouteTimeline(routeSchematic, allPoints, options?.departureTime);
 
@@ -467,7 +485,9 @@ export const analyzeRoute = async (originName: string, destinationName: string, 
     criticalPoints: allPoints,
     routeSchematic,
     groundingMetadata: dedupeGroundingChunks([...criticalResult.sources, ...weatherResult.sources]),
-    ...(viaPoint(options) ? { via: viaPoint(options) } : {}),
+    ...(viaPoints(options).length ? { via: viaPoints(options)[0], vias: viaPoints(options) } : {}),
+    model,
+    ...(weatherModel !== model ? { weatherModel } : {}),
     ...(options?.maxExtendedDays === 0 ? { driverHasExtension: false } : {})
   };
 };

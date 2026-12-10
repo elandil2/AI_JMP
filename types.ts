@@ -9,6 +9,8 @@ export interface SummaryStats {
   breakDuration?: string;
   /** Number of 10 h driving days the plan relies on (EU 561/2006 allows two a week). */
   extendedDrivingDays?: number;
+  /** Rests placed at CEVA safe rest areas (GV F 34). */
+  cevaRestAreaCount?: number;
   /** Planned 45 min breaks. */
   shortBreakCount?: number;
   /** Planned 11 h daily rests (overnight). */
@@ -91,8 +93,14 @@ export interface RouteAnalysis {
   criticalPoints?: CriticalPoint[];
   routeSchematic?: RouteSchematic;
   groundingMetadata?: GroundingChunk[];
-  /** Route-shaping waypoint ("X üzerinden"). Not a delivery stop. */
-  via?: { name: string; lat: number; lng: number };
+  /** First route-shaping waypoint ("X üzerinden"). Kept for older readers; see `vias`. Not a delivery stop. */
+  via?: ViaPoint;
+  /** All route-shaping waypoints in driving order (max 2). Older reports only have `via`. */
+  vias?: ViaPoint[];
+  /** Gemini model that wrote the AI sections (missing on older reports). */
+  model?: string;
+  /** Set when the weather step used a different model than `model`. */
+  weatherModel?: string;
   /** False when the operator said the driver has no 10 h extension left this week. */
   driverHasExtension?: boolean;
 }
@@ -131,6 +139,8 @@ export interface RouteSegmentNode {
   name: string;
   type: 'origin' | 'destination' | 'stop' | 'break' | 'critical';
   rawType?: string;
+  /** Extra line for the timeline, e.g. a rest area's address. */
+  detail?: string;
   distanceFromStart: string; // e.g. "270 km"
   timeFromStart: string; // e.g. "3s 15dk"
 }
@@ -148,15 +158,32 @@ export interface Warehouse {
   coordinates: string; // "lat,lng"
 }
 
+/** Route-shaping waypoint ("X üzerinden"). Not a delivery stop. */
+export interface ViaPoint { name: string; lat: number; lng: number }
+
+/** Max route-shaping waypoints per report. */
+export const MAX_VIA_POINTS = 2;
+
+/** All via points of a saved analysis, in order; handles reports saved before `vias` existed. */
+export const analysisVias = (analysis?: { via?: ViaPoint; vias?: ViaPoint[] } | null): ViaPoint[] =>
+  analysis?.vias?.length ? analysis.vias : analysis?.via ? [analysis.via] : [];
+
 export interface RouteOptions {
   useTolls: boolean;
+  /** Legacy single via stop. Prefer `vias`. */
   stopName?: string;
   stopCoords?: string;
+  /** Route-shaping waypoints in driving order (max 2). Wins over stopName/stopCoords. */
+  vias?: ViaPoint[];
   departureTime?: string; // ISO string
   /** 10 h driving days the plan may use (0–2). Omit for the weekly maximum (2). */
   maxExtendedDays?: number;
+  /** CEVA safe rest areas; omit to load them from Supabase. Pass [] to plan without them. */
+  restAreas?: Array<{ id: string; name: string; lat: number; lng: number; address?: string | null; city?: string | null; phone?: string | null }>;
   /** Approved Gemini model identifier. Omit to use the default model. */
   model?: string;
+  /** Optional separate model for the weather step ("karma": e.g. Hydrogen for road warnings, Flash for weather). */
+  weatherModel?: string;
   /** Receives one sanitized metering event for each provider attempt. */
   onUsage?: (event: GenerationEvent) => Promise<void> | void;
 }

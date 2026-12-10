@@ -83,7 +83,7 @@ const withApiKey = async (run: () => Promise<void>) => {
 
 test('full Maps-backed flow forwards each allowlisted model and emits metered Search events', async () => {
   await withApiKey(async () => {
-    for (const model of ['gemini-2.5-flash', 'gemini-3.8-flash'] as const) {
+    for (const model of ['gemini-3.7-flash', 'gemini-3.8-flash'] as const) {
       const calls: RequestParams[] = [];
       const events: GenerationEvent[] = [];
       const restoreFetch = installMapsFetch();
@@ -368,5 +368,58 @@ test('with a Maps plan the engine owns breaks: Gemini rest text and on-corridor 
       assert.equal(analysis.driverHasExtension, false);
       assert.match(String((calls[0] as unknown as { contents: string }).contents), /Eskişehir üzerinden/);
     } finally { restoreFetch(); }
+  });
+});
+
+test('with a Maps plan the timeline keeps the engine rests even when Gemini returns its own timeline', async () => {
+  await withApiKey(async () => {
+    const calls: RequestParams[] = [];
+    const longTimeline = JSON.parse(critical);
+    longTimeline.criticalPoints[0].coordinate = '38.5,-120.2';
+    longTimeline.timeline = [
+      { title: 'Başlangıç', description: 'Yola çıkış', type: 'start' },
+      { title: 'Geçit', description: 'Dikkat', type: 'warning' },
+      { title: 'Viyadük', description: 'Rüzgar', type: 'warning' },
+      { title: 'Varış', description: 'Son', type: 'end' }
+    ];
+    const restoreFetch = installMapsFetch({ ...mapsPayload, routes: [{ ...mapsPayload.routes[0], polyline: { encodedPolyline: canonicalPolyline } }] });
+    process.env.GOOGLE_MAPS_API_KEY = 'test-maps-key';
+    installFakeGemini([metered(JSON.stringify(longTimeline)), metered(weather)], calls);
+    try {
+      const analysis = await analyzeRoute('Origin', 'Destination', '1,1', '2,2', { useTolls: true, restAreas: [] });
+      assert.equal(analysis.timeline.filter(event => event.type === 'break').length, 1);
+      assert.doesNotMatch(JSON.stringify(analysis.timeline), /Viyadük/);
+    } finally { restoreFetch(); }
+  });
+});
+
+test('karma mode sends road warnings to one model and weather to another, and records both', async () => {
+  await withApiKey(async () => {
+    const calls: RequestParams[] = [];
+    const restoreFetch = installMapsFetch();
+    installFakeGemini([metered(critical), metered(weather)], calls);
+    let analysis: Awaited<ReturnType<typeof analyzeRoute>> | undefined;
+    try {
+      process.env.GOOGLE_MAPS_API_KEY = 'test-maps-key';
+      analysis = await analyzeRoute('Origin', 'Destination', '1,1', '2,2', { useTolls: true, model: 'gemini-4-hydrogen', weatherModel: 'gemini-3.7-flash', restAreas: [] });
+    } finally { restoreFetch(); }
+    assert.deepEqual(calls.map(call => call.model), ['gemini-4-hydrogen', 'gemini-3.7-flash']);
+    assert.equal(analysis?.model, 'gemini-4-hydrogen');
+    assert.equal(analysis?.weatherModel, 'gemini-3.7-flash');
+  });
+});
+
+test('with no model chosen the default karma pairing is used (Hydrogen warnings, 3.7 Flash weather)', async () => {
+  await withApiKey(async () => {
+    const calls: RequestParams[] = [];
+    const restoreFetch = installMapsFetch();
+    installFakeGemini([metered(critical), metered(weather)], calls);
+    try {
+      process.env.GOOGLE_MAPS_API_KEY = 'test-maps-key';
+      const analysis = await analyzeRoute('Origin', 'Destination', '1,1', '2,2', { useTolls: true, restAreas: [] });
+      assert.equal(analysis.model, 'gemini-4-hydrogen');
+      assert.equal(analysis.weatherModel, 'gemini-3.7-flash');
+    } finally { restoreFetch(); }
+    assert.deepEqual(calls.map(call => call.model), ['gemini-4-hydrogen', 'gemini-3.7-flash']);
   });
 });

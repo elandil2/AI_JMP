@@ -13,7 +13,7 @@ import { RouteSchematic } from "@/components/RouteSchematic";
 import { RouteTimeline } from "@/components/RouteTimeline";
 import { ReportSources } from "@/components/ReportSources";
 import { publicReportUrl } from "@/lib/publicReportUrl";
-import type { RouteAnalysis } from "@/types";
+import { analysisVias, type RouteAnalysis } from "@/types";
 import { getReportStatusKind, reportStatusLabel, reportStatusMessage, shouldPollReport } from "@/lib/reportStatus";
 
 type ReportDetail = {
@@ -82,9 +82,9 @@ export default function OperatorReportPage() {
 
   const statusKind = report ? getReportStatusKind(report) : null;
   const hasAnalysis = statusKind === "ready" && Boolean(report?.analysis);
-  const via = report?.analysis?.via;
-  const viaEmbed = via ? `${via.lat},${via.lng}+to:` : "";
-  const viaNav = via ? `&waypoints=${encodeURIComponent(`${via.lat},${via.lng}`)}` : "";
+  const vias = analysisVias(report?.analysis);
+  const viaEmbed = vias.map(v => `${v.lat},${v.lng}+to:`).join("");
+  const viaNav = vias.length ? `&waypoints=${encodeURIComponent(vias.map(v => `${v.lat},${v.lng}`).join("|"))}` : "";
   const mapEmbedUrl =
     report && hasAnalysis
       ? `https://maps.google.com/maps?saddr=${report.origin_lat && report.origin_lng
@@ -137,7 +137,7 @@ export default function OperatorReportPage() {
           <div>
             <p className="text-xs uppercase tracking-[0.2em] text-slate-500 font-semibold">Operatör Görünümü</p>
             <h1 className="text-2xl font-bold text-slate-900">
-              {report ? `${originLabel} → ${destLabel}${via ? ` (${via.name} üzerinden)` : ""}` : "Rapor"}
+              {report ? `${originLabel} → ${destLabel}${vias.length ? ` (${vias.map(v => v.name).join(" ve ")} üzerinden)` : ""}` : "Rapor"}
             </h1>
             {report && <p className="text-sm text-slate-500">Durum: {statusKind ? reportStatusLabel(statusKind) : report.status}</p>}
           </div>
@@ -191,11 +191,19 @@ export default function OperatorReportPage() {
                 >
                   <LinkIcon className="w-4 h-4" /> {copied ? "Kopyalandı" : "Bağlantıyı Kopyala"}
                 </button>
-                <button
-                  onClick={handlePrint}
+                <a
+                  href={`/reports/${report.id}/belge`}
+                  target="_blank"
+                  rel="noopener"
                   className="min-h-11 flex items-center justify-center gap-2 bg-slate-800 hover:bg-slate-900 text-white font-semibold py-2.5 px-4 rounded-xl"
                 >
-                  <Printer className="w-4 h-4" /> Yazdır / PDF
+                  <Printer className="w-4 h-4" /> İmza belgesi (PDF)
+                </a>
+                <button
+                  onClick={handlePrint}
+                  className="min-h-9 text-sm text-slate-600 underline hover:text-slate-900"
+                >
+                  Tam raporu yazdır
                 </button>
                 <p className="text-xs text-slate-500">Bu kontroller yalnızca operatör için görünür.</p>
               </div>

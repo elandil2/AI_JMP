@@ -57,7 +57,7 @@ export default function BatchUploadPage() {
   const [isAdmin, setIsAdmin] = useState(false);
   const [useTolls, setUseTolls] = useState(true);
   const [startTime, setStartTime] = useState("");
-  const [model, setModel] = useState("gemini-3.7-flash");
+  const [model, setModel] = useState("karma");
   const [telemetryWarning, setTelemetryWarning] = useState<string | null>(null);
   const [operation, setOperation] = useState<"total" | "genel">("total");
   const [driverHasExtension, setDriverHasExtension] = useState(true);
@@ -107,7 +107,7 @@ export default function BatchUploadPage() {
     setLoading(true); setError(null); setTelemetryWarning(null);
     const response = await authFetch("/api/reports/batch", {
       method: "POST",
-      body: JSON.stringify({ csv, fileName: file?.name, useTolls, departureTime: startTime ? new Date(startTime).toISOString() : null, model, operation, driverHasExtension })
+      body: JSON.stringify({ csv, fileName: file?.name, useTolls, departureTime: startTime ? new Date(startTime).toISOString() : null, ...(model === "karma" ? {} : model === "gemini-4-hydrogen" ? { model, weatherModel: model } : { model }), operation, driverHasExtension })
     });
     const json = await response.json().catch(() => ({ error: "CSV yüklenemedi" }));
     setLoading(false);
@@ -215,9 +215,10 @@ export default function BatchUploadPage() {
               <span className={labelClass}>Model</span>
               {isAdmin ? (
                 <select value={model} onChange={(event) => setModel(event.target.value)} className={inputClass} aria-label="Model">
-                  <option value="gemini-3.7-flash">Gemini 3.7 Flash</option>
-                  <option value="gemini-3.8-flash">Gemini 3.8 Flash</option>
-                  <option value="gemini-2.5-flash">Gemini 2.5 Flash (karşılaştırma)</option>
+                  <option value="karma">Karma: Hydrogen yol uyarıları + 3.7 Flash hava (varsayılan)</option>
+                  <option value="gemini-3.7-flash">Sadece Gemini 3.7 Flash</option>
+                  <option value="gemini-3.8-flash">Sadece Gemini 3.8 Flash</option>
+                  <option value="gemini-4-hydrogen">Sadece Gemini 4 Hydrogen</option>
                 </select>
               ) : <p className="flex min-h-11 items-center text-sm text-[#14213D]">Gemini 3.7 Flash</p>}
             </div>

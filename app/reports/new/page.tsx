@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { authFetch } from "@/lib/apiClient";
+import { getSupabaseBrowserClient } from "@/lib/supabaseClient";
 import Header from "@/components/Header";
 import { publicReportUrl } from "@/lib/publicReportUrl";
 import { TOTAL_MENEMEN } from "@/lib/totalOperation";
@@ -44,10 +45,19 @@ const Toggle = ({ on }: { on: boolean }) => (
   </span>
 );
 
+type DeliveryPoint = { id: string; name: string; city: string; county: string; lat: number; lng: number };
+
 export default function NewReportPage() {
   const [fromTotalTerminal, setFromTotalTerminal] = useState(true);
   const [viaCity, setViaCity] = useState("");
   const [viaCounty, setViaCounty] = useState("");
+  const [showVia2, setShowVia2] = useState(false);
+  const [via2City, setVia2City] = useState("");
+  const [via2County, setVia2County] = useState("");
+  const [deliveryPoints, setDeliveryPoints] = useState<DeliveryPoint[]>([]);
+  const [deliveryPointId, setDeliveryPointId] = useState("");
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [model, setModel] = useState("karma");
   const [driverHasExtension, setDriverHasExtension] = useState(true);
   const [originCity, setOriginCity] = useState("");
   const [originCounty, setOriginCounty] = useState("");
@@ -83,7 +93,30 @@ export default function NewReportPage() {
       }
     };
     fetchLocations();
+    // Admins may pick a comparison model.
+    (async () => {
+      const supabase = getSupabaseBrowserClient();
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) return;
+      const { data: profile } = await supabase.from("profiles").select("is_admin").eq("id", user.id).maybeSingle();
+      setIsAdmin(Boolean(profile?.is_admin));
+    })().catch(() => setIsAdmin(false));
+    // Customer delivery points (local/private list; empty when not available).
+    authFetch("/api/delivery-points")
+      .then(res => (res.ok ? res.json() : { points: [] }))
+      .then(json => setDeliveryPoints(Array.isArray(json?.points) ? json.points : []))
+      .catch(() => setDeliveryPoints([]));
   }, []);
+
+  const deliveryPoint = fromTotalTerminal ? deliveryPoints.find(p => p.id === deliveryPointId) : undefined;
+
+  const pickDeliveryPoint = (id: string) => {
+    setDeliveryPointId(id);
+    const point = deliveryPoints.find(p => p.id === id);
+    if (!point) return;
+    setDestinationCity(point.city);
+    setDestinationCounty(cities.find(c => c.name === point.city)?.counties.includes(point.county) ? point.county : "");
+  };
 
   const originCounties = useMemo(() => {
     return cities.find((c) => c.name === originCity)?.counties || [];
@@ -96,6 +129,10 @@ export default function NewReportPage() {
   const viaCounties = useMemo(() => {
     return cities.find((c) => c.name === viaCity)?.counties || [];
   }, [cities, viaCity]);
+
+  const via2Counties = useMemo(() => {
+    return cities.find((c) => c.name === via2City)?.counties || [];
+  }, [cities, via2City]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -121,10 +158,14 @@ export default function NewReportPage() {
           ...(fromTotalTerminal
             ? { originCity: TOTAL_MENEMEN.city, originCounty: TOTAL_MENEMEN.county, originLat: TOTAL_MENEMEN.lat, originLng: TOTAL_MENEMEN.lng }
             : { originCity, originCounty }),
-          ...(viaCity ? { stopCity: viaCity, stopCounty: viaCounty || undefined } : {}),
+          ...(viaCity && showVia2 && via2City
+            ? { viaStops: [{ city: viaCity, county: viaCounty || undefined }, { city: via2City, county: via2County || undefined }] }
+            : viaCity ? { stopCity: viaCity, stopCounty: viaCounty || undefined } : {}),
           driverHasExtension,
-          destinationCity,
-          destinationCounty,
+          ...(!isAdmin || model === "karma" ? {} : model === "gemini-4-hydrogen" ? { model, weatherModel: model } : { model }),
+          ...(deliveryPoint
+            ? { destinationCity: deliveryPoint.city, destinationCounty: deliveryPoint.name, destinationLat: deliveryPoint.lat, destinationLng: deliveryPoint.lng }
+            : { destinationCity, destinationCounty }),
           departureTime: departureTimeIso,
           useTolls
         })
@@ -232,16 +273,27 @@ export default function NewReportPage() {
                   </>
                 )}
 
+                {fromTotalTerminal && deliveryPoints.length > 0 && (
+                  <div className="space-y-1 md:col-span-2">
+                    <label htmlFor="delivery-point" className={labelClass}>Müşteri teslimat noktası · isteğe bağlı</label>
+                    <select id="delivery-point" value={deliveryPointId} onChange={(e) => pickDeliveryPoint(e.target.value)} className={selectClass}>
+                      <option value="">Yok — varışı il/ilçe ile seç</option>
+                      {deliveryPoints.map((p) => <option key={p.id} value={p.id}>{p.city} · {p.name}</option>)}
+                    </select>
+                    {deliveryPoint && <p className="text-xs text-slate-500">Varış, tesisin kayıtlı koordinatı: <span className={MONO}>{deliveryPoint.lat.toFixed(5)}, {deliveryPoint.lng.toFixed(5)}</span></p>}
+                  </div>
+                )}
+
                 <div className="space-y-1">
                   <label htmlFor="destination-city" className={labelClass}>Varış ili</label>
-                  <select id="destination-city" value={destinationCity} onChange={(e) => { setDestinationCity(e.target.value); setDestinationCounty(""); }} className={selectClass} disabled={locationsLoading} required>
+                  <select id="destination-city" value={destinationCity} onChange={(e) => { setDestinationCity(e.target.value); setDestinationCounty(""); setDeliveryPointId(""); }} className={selectClass} disabled={locationsLoading} required>
                     <option value="">{locationsLoading ? "Yükleniyor..." : "İl seçin"}</option>
                     {cities.map((city) => <option key={city.name} value={city.name}>{city.name}</option>)}
                   </select>
                 </div>
                 <div className="space-y-1">
                   <label htmlFor="destination-county" className={labelClass}>Varış ilçesi</label>
-                  <select id="destination-county" value={destinationCounty} onChange={(e) => setDestinationCounty(e.target.value)} className={selectClass} disabled={!destinationCity || destinationCounties.length === 0 || locationsLoading}>
+                  <select id="destination-county" value={destinationCounty} onChange={(e) => { setDestinationCounty(e.target.value); setDeliveryPointId(""); }} className={selectClass} disabled={!destinationCity || destinationCounties.length === 0 || locationsLoading}>
                     <option value="">{destinationCity ? "İlçe seçin (isteğe bağlı)" : "Önce il seçin"}</option>
                     {destinationCounties.map((county) => <option key={county} value={county}>{county}</option>)}
                   </select>
@@ -262,6 +314,27 @@ export default function NewReportPage() {
                       {viaCounties.map((county) => <option key={county} value={county}>{county}</option>)}
                     </select>
                   </div>
+                  {showVia2 ? (
+                    <>
+                      <div className="space-y-1">
+                        <label htmlFor="via2-city" className={labelClass}>2. ara durak ili</label>
+                        <select id="via2-city" value={via2City} onChange={(e) => { setVia2City(e.target.value); setVia2County(""); }} className={selectClass} disabled={locationsLoading || !viaCity}>
+                          <option value="">{viaCity ? "İl seçin" : "Önce 1. ara durağı seçin"}</option>
+                          {cities.map((city) => <option key={city.name} value={city.name}>{city.name}</option>)}
+                        </select>
+                      </div>
+                      <div className="space-y-1">
+                        <label htmlFor="via2-county" className={labelClass}>2. ara durak ilçesi</label>
+                        <select id="via2-county" value={via2County} onChange={(e) => setVia2County(e.target.value)} className={selectClass} disabled={!via2City || via2Counties.length === 0 || locationsLoading}>
+                          <option value="">{via2City ? "İl merkezi" : "Önce 2. ara durak ili seçin"}</option>
+                          {via2Counties.map((county) => <option key={county} value={county}>{county}</option>)}
+                        </select>
+                      </div>
+                      <button type="button" onClick={() => { setShowVia2(false); setVia2City(""); setVia2County(""); }} className="justify-self-start text-xs font-medium text-[#D7192D] hover:underline md:col-span-2">2. ara durağı kaldır</button>
+                    </>
+                  ) : (
+                    <button type="button" onClick={() => setShowVia2(true)} disabled={!viaCity} className="justify-self-start text-xs font-medium text-[#14213D] hover:underline disabled:text-slate-400 disabled:no-underline md:col-span-2">+ 2. ara durak ekle</button>
+                  )}
                   <p className="text-xs text-slate-500 md:col-span-2">Ara durak yükleme/boşaltma değildir; yalnızca rotanın oradan geçmesini sağlar (ör. dağ yolu yerine &quot;Eskişehir üzerinden&quot;).</p>
                 </div>
               </div>
@@ -290,6 +363,17 @@ export default function NewReportPage() {
                   <Toggle on={driverHasExtension} />
                   <input id="driver-extension" type="checkbox" className="sr-only" checked={driverHasExtension} onChange={(e) => setDriverHasExtension(e.target.checked)} />
                 </label>
+                {isAdmin && (
+                  <div className="space-y-1 py-3">
+                    <label htmlFor="model" className={labelClass}>Yapay zekâ modeli · yönetici</label>
+                    <select id="model" value={model} onChange={(e) => setModel(e.target.value)} className={selectClass}>
+                      <option value="karma">Karma: Hydrogen yol uyarıları + 3.7 Flash hava (varsayılan)</option>
+                      <option value="gemini-3.7-flash">Sadece Gemini 3.7 Flash</option>
+                      <option value="gemini-3.8-flash">Sadece Gemini 3.8 Flash</option>
+                      <option value="gemini-4-hydrogen">Sadece Gemini 4 Hydrogen</option>
+                    </select>
+                  </div>
+                )}
               </div>
             </section>
 

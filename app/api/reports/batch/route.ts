@@ -5,12 +5,12 @@ import { batchLocationErrors } from "@/lib/batchLocations";
 import { parseBatchCsv } from "@/lib/csv";
 import { getSupabaseAdmin } from "@/lib/supabaseAdmin";
 import { TOTAL_MENEMEN } from "@/lib/totalOperation";
+import { DEFAULT_GEMINI_MODEL, DEFAULT_WEATHER_MODEL, GEMINI_MODELS } from "@/lib/aiModels";
 
-const DEFAULT_MODEL = "gemini-3.7-flash";
-const ADMIN_MODELS = new Set(["gemini-2.5-flash", "gemini-3.8-flash"]);
+const ALLOWED_MODELS = new Set<string>(GEMINI_MODELS);
 const MAX_ROWS = 20;
 
-type BatchRequest = { csv: string; fileName?: string; useTolls?: boolean; departureTime?: string | null; model?: string; operation?: "total" | "genel"; driverHasExtension?: boolean };
+type BatchRequest = { csv: string; fileName?: string; useTolls?: boolean; departureTime?: string | null; model?: string; weatherModel?: string; operation?: "total" | "genel"; driverHasExtension?: boolean };
 
 
 
@@ -55,9 +55,12 @@ export async function POST(req: Request) {
 
   const profile = await getProfile(auth.userId, auth.email);
   if ("error" in profile) return NextResponse.json({ error: profile.error }, { status: 500 });
-  const model = payload.model ?? DEFAULT_MODEL;
-  if (model !== DEFAULT_MODEL && !ADMIN_MODELS.has(model)) return NextResponse.json({ error: "Unsupported model" }, { status: 400 });
-  if (ADMIN_MODELS.has(model) && !profile.isAdmin) return NextResponse.json({ error: "The selected model is available to administrators only" }, { status: 403 });
+  // Default is "karma" (Hydrogen road warnings + 3.7 Flash weather). Any explicit model choice is admin-only.
+  if ((payload.model !== undefined && !ALLOWED_MODELS.has(payload.model)) || (payload.weatherModel !== undefined && !ALLOWED_MODELS.has(payload.weatherModel))) return NextResponse.json({ error: "Unsupported model" }, { status: 400 });
+  if ((payload.model !== undefined || payload.weatherModel !== undefined) && !profile.isAdmin) return NextResponse.json({ error: "The selected model is available to administrators only" }, { status: 403 });
+  const model = payload.model ?? DEFAULT_GEMINI_MODEL;
+  // The weather model is kept per row in raw_json (no schema change).
+  const weatherModel = payload.weatherModel ?? (payload.model === undefined ? DEFAULT_WEATHER_MODEL : undefined);
 
   let departureTime: string | null = null;
   if (payload.departureTime) {
@@ -71,7 +74,8 @@ export async function POST(req: Request) {
   const canonicalRows = parsed.rows.map(({ sourceRow: _, ...row }) => ({
     ...row,
     ...(total ? { originLat: TOTAL_MENEMEN.lat, originLng: TOTAL_MENEMEN.lng, operation: "total" as const } : {}),
-    ...(payload.driverHasExtension === false ? { driverHasExtension: false } : {})
+    ...(payload.driverHasExtension === false ? { driverHasExtension: false } : {}),
+    ...(weatherModel && weatherModel !== model ? { weatherModel } : {})
   }));
   const inputHash = createHash("sha256").update(JSON.stringify({ rows: canonicalRows, useTolls, departureTime })).digest("hex");
   const supabase = getSupabaseAdmin();

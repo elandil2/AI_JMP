@@ -1,5 +1,6 @@
 import { calculateTruckDuration, DEFAULT_TRUCK_PLANNING_SPEED_KMH, type DirectionsResult } from './googleMaps';
 import { planDrivingSchedule, type DrivingSchedule } from './drivingSchedule';
+import { restAreasAlongRoute, type RestAreaOnRoute, type SafeRestArea } from './restAreaMatching';
 import type { RouteSchematic, RouteSegmentNode, SummaryStats } from '../types';
 
 export const formatHours = (hours: number): string => {
@@ -12,6 +13,8 @@ export interface MapsTimingOptions {
   planningSpeedKmh?: number;
   /** 10 h driving days the plan may use (0–2). Default 2, the weekly maximum. */
   maxExtendedDays?: number;
+  /** CEVA safe rest areas; rests move to ones on the route when the rules allow it. */
+  restAreas?: SafeRestArea[];
   /** When given, the summary carries departure and planned arrival times. */
   departureTime?: Date | string;
 }
@@ -19,12 +22,19 @@ export interface MapsTimingOptions {
 export function mapsTiming(
   maps: DirectionsResult,
   options: MapsTimingOptions = {}
-): { summary: SummaryStats; totalHours: number; drivingHours: number; schedule: DrivingSchedule } {
+): { summary: SummaryStats; totalHours: number; drivingHours: number; schedule: DrivingSchedule; restAreasById: Map<string, RestAreaOnRoute> } {
   const planningSpeedKmh = options.planningSpeedKmh ?? DEFAULT_TRUCK_PLANNING_SPEED_KMH;
   const mapsHours = (maps.durationInTraffic?.value ?? maps.duration.value) / 3600;
   // The configured distance/speed estimate can never undercut Maps' route duration.
   const drivingHours = Math.max(calculateTruckDuration(maps.distance.value, planningSpeedKmh).hours, mapsHours);
-  const schedule = planDrivingSchedule(drivingHours, { maxExtendedDays: options.maxExtendedDays });
+  const onRoute = options.restAreas?.length ? restAreasAlongRoute(maps, options.restAreas) : [];
+  const restAreasById = new Map(onRoute.map(item => [item.area.id, item]));
+  const stops = onRoute.map(item => ({ id: item.area.id, atHours: drivingHours * item.alongMeters / maps.distance.value }));
+  const schedule = planDrivingSchedule(drivingHours, { maxExtendedDays: options.maxExtendedDays, stops });
+  const restsAtAreas = schedule.rests.filter(rest => rest.stopId).length;
+  const restAreaText = restsAtAreas
+    ? ` ${schedule.rests.length} mola/dinlenmenin ${restsAtAreas} tanesi rota üzerindeki CEVA güvenli mola alanlarına (GV F 34) yerleştirildi; mola gerekirse yasal sınırdan biraz önce verilir. Alanın yönü ve girişi sürücü tarafından teyit edilmeli.`
+    : '';
   const totalHours = schedule.totalElapsedHours;
   const restHours = schedule.totalRestMinutes / 60;
   const planningSpeedText = planningSpeedKmh.toLocaleString('tr-TR', { maximumFractionDigits: 1 });
@@ -36,15 +46,16 @@ export function mapsTiming(
   const shortBreakCount = schedule.rests.filter(rest => rest.kind === 'break').length;
   const dailyRestCount = schedule.rests.filter(rest => rest.kind === 'daily_rest').length;
   return {
-    totalHours, drivingHours, schedule,
+    totalHours, drivingHours, schedule, restAreasById,
     summary: {
       totalDistance: `${Math.round(maps.distance.value / 1000)} km`, estimatedDuration: formatHours(totalHours),
       mapsDuration: formatHours(mapsHours), drivingDuration: formatHours(drivingHours), breakDuration: formatHours(restHours),
       durationLabel: dailyRestCount > 0 ? 'Toplam yolculuk (mola ve gece dinlenmesi dahil)' : 'Toplam yolculuk (mola dahil)',
       mandatoryBreak: schedule.rests.length > 0 ? 'Planlı mola var' : 'Bu hesapta mola yok',
-      breakNote: `${formatHours(drivingHours)} tahmini sürüş + ${formatHours(restHours)} mola/dinlenme = ${formatHours(totalHours)}. Bu yalnızca planlama simülasyonudur: en geç 4,5 saatlik sürüşte 45 dk ara, günlük 9 saat sürüşten sonra yolculuk sürüyorsa 11 saat dinlenme eklenir.${extensionText} Gerçek sürüş/takograf hesabı değildir; sürücünün önceki sürüşü ve takograf durumu bilinmiyor, sürücünün tam dinlenmiş başladığı varsayılır.`,
+      breakNote: `${formatHours(drivingHours)} tahmini sürüş + ${formatHours(restHours)} mola/dinlenme = ${formatHours(totalHours)}. Bu yalnızca planlama simülasyonudur: en geç 4,5 saatlik sürüşte 45 dk ara, günlük 9 saat sürüşten sonra yolculuk sürüyorsa 11 saat dinlenme eklenir.${extensionText} Gerçek sürüş/takograf hesabı değildir; sürücünün önceki sürüşü ve takograf durumu bilinmiyor, sürücünün tam dinlenmiş başladığı varsayılır.${restAreaText}`,
       routeNotice: `Google Maps otomobil rotasıdır; tır kısıtları doğrulanmadı. ${planningSpeedText} km/sa ortalama planlama hızı, gerçek sürüş hakkı değildir.`,
       ...(schedule.extendedDays > 0 ? { extendedDrivingDays: schedule.extendedDays } : {}),
+      ...(restsAtAreas ? { cevaRestAreaCount: restsAtAreas } : {}),
       shortBreakCount, dailyRestCount,
       ...(departureMs === undefined ? {} : {
         departureTime: new Date(departureMs).toISOString(),

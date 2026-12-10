@@ -6,9 +6,10 @@ import { getSupabaseAdmin } from "@/lib/supabaseAdmin";
 import { findLocation } from "@/lib/location";
 import { generateSlug } from "@/lib/slug";
 import { analyzeRoute } from "@/services/geminiService";
+import { GEMINI_MODELS } from "@/lib/aiModels";
 import { sanitizeAnalysis } from "@/lib/analysis";
 import { assertPublishableRoute } from "@/lib/reportQuality";
-import type { RouteAnalysis } from "@/types";
+import { MAX_VIA_POINTS, type RouteAnalysis, type ViaPoint } from "@/types";
 
 export const maxDuration = 300;
 
@@ -27,6 +28,12 @@ type ReportPayload = {
   /** Route-shaping waypoint picked by il/ilçe; resolved to its centre coordinate. */
   stopCity?: string;
   stopCounty?: string;
+  /** Route-shaping waypoints by il/ilçe, in driving order (max 2). Wins over the single stop fields. */
+  viaStops?: Array<{ city: string; county?: string }>;
+  /** Admin-only model override for comparisons; others always get the default. */
+  model?: string;
+  /** Admin-only separate weather model ("karma"). */
+  weatherModel?: string;
   /** False when the driver has no 10 h extension left this week. Default true. */
   driverHasExtension?: boolean;
   useTolls?: boolean;
@@ -61,6 +68,9 @@ export async function POST(req: Request) {
     stopLng,
     stopCity,
     stopCounty,
+    viaStops,
+    model,
+    weatherModel,
     driverHasExtension = true,
     useTolls = true,
     departureTime
@@ -75,6 +85,20 @@ export async function POST(req: Request) {
   }
   if ((stopCity !== undefined && typeof stopCity !== 'string') || (stopCounty !== undefined && typeof stopCounty !== 'string') || typeof driverHasExtension !== 'boolean') return NextResponse.json({ error: 'Geçersiz ara durak bilgisi.' }, { status: 400 });
   if ((departureTime != null && typeof departureTime !== 'string') || (stopName !== undefined && typeof stopName !== 'string')) return NextResponse.json({ error: 'Geçersiz kalkış zamanı veya durak bilgisi.' }, { status: 400 });
+  if (viaStops !== undefined && (!Array.isArray(viaStops) || viaStops.length > MAX_VIA_POINTS
+    || viaStops.some(v => !v || typeof v.city !== 'string' || !v.city.trim() || (v.county !== undefined && typeof v.county !== 'string')))) {
+    return NextResponse.json({ error: `Ara durak listesi geçersiz (en fazla ${MAX_VIA_POINTS}).` }, { status: 400 });
+  }
+  if (model !== undefined && (typeof model !== 'string' || !(GEMINI_MODELS as readonly string[]).includes(model))) {
+    return NextResponse.json({ error: 'Geçersiz model.' }, { status: 400 });
+  }
+  if (weatherModel !== undefined && (typeof weatherModel !== 'string' || !(GEMINI_MODELS as readonly string[]).includes(weatherModel))) {
+    return NextResponse.json({ error: 'Geçersiz hava modeli.' }, { status: 400 });
+  }
+  if (model !== undefined || weatherModel !== undefined) {
+    const { data: profile } = await getSupabaseAdmin().from("profiles").select("is_admin").eq("id", auth.userId).maybeSingle();
+    if (!profile?.is_admin) return NextResponse.json({ error: 'Model seçimi yalnızca yöneticilere açık.' }, { status: 403 });
+  }
   const departure = departureTime ? new Date(departureTime) : new Date();
   if (Number.isNaN(departure.getTime()) || departure.getTime() < Date.now() - 60000) return NextResponse.json({ error: 'Başlangıç zamanı geçerli ve gelecekte olmalıdır.' }, { status: 400 });
 
@@ -93,6 +117,12 @@ export async function POST(req: Request) {
   const resolvedStopLat = stopLat ?? viaMatch?.lat;
   const resolvedStopLng = stopLng ?? viaMatch?.lng;
   const viaLabel = stopName?.trim() || (stopCity?.trim() ? `${stopCity}${stopCounty ? ", " + stopCounty : ""}` : undefined);
+  const vias: ViaPoint[] = [];
+  for (const stop of viaStops ?? []) {
+    const match = findLocation(stop.city, stop.county || undefined);
+    if (!Number.isFinite(match.lat) || !Number.isFinite(match.lng)) return NextResponse.json({ error: `Ara durak konumu bulunamadı: ${stop.city}` }, { status: 400 });
+    vias.push({ name: `${stop.city}${stop.county ? ", " + stop.county : ""}`, lat: match.lat as number, lng: match.lng as number });
+  }
 
   const originCoords =
     resolvedOriginLat !== undefined && resolvedOriginLng !== undefined
@@ -143,6 +173,9 @@ export async function POST(req: Request) {
       useTolls,
       stopName: viaLabel,
       stopCoords,
+      ...(vias.length ? { vias } : {}),
+      ...(model ? { model } : {}),
+      ...(weatherModel ? { weatherModel } : {}),
       ...(driverHasExtension ? {} : { maxExtendedDays: 0 }),
       departureTime: departure.toISOString(),
       onUsage: async event => {

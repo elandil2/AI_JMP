@@ -4,6 +4,7 @@ import { formatHours, mapsTiming } from './routeTiming';
 import type { RouteCoordinate } from './routeGeometry';
 import { buildRouteAxis } from './routeAxis';
 import { elapsedAtDrivingHours } from './drivingSchedule';
+import type { SafeRestArea } from './restAreaMatching';
 
 const MIN_ROUTE_COVERAGE = 0.85;
 const EPSILON_HOURS = 0.000001;
@@ -14,6 +15,8 @@ export interface MapsRoutePlanOptions {
   planningSpeedKmh?: number;
   /** 10 h driving days the plan may use (0–2). Default 2. */
   maxExtendedDays?: number;
+  /** CEVA safe rest areas; passed to mapsTiming so the card and the schematic agree. */
+  restAreas?: SafeRestArea[];
   /** Requested interior road points. Clamped to 4–8; defaults to five. */
   interiorNodeCount?: number;
 }
@@ -38,6 +41,8 @@ export interface MapsBreakTarget {
   breakMinutes: number;
   /** Elapsed planning time at the end of the break/rest. */
   timeFromStartHours: number;
+  /** Set when the rest was moved to a CEVA safe rest area. */
+  restArea?: SafeRestArea;
 }
 
 export interface MapsRoutePlan {
@@ -122,7 +127,7 @@ function selectInteriorBoundaries(boundaries: StepBoundary[], totalDistanceMeter
  * the endpoints and the rests.
  */
 export function buildMapsRoutePlan(maps: DirectionsResult, options: MapsRoutePlanOptions = {}): MapsRoutePlan {
-  const timing = mapsTiming(maps, { planningSpeedKmh: options.planningSpeedKmh, maxExtendedDays: options.maxExtendedDays });
+  const timing = mapsTiming(maps, { planningSpeedKmh: options.planningSpeedKmh, maxExtendedDays: options.maxExtendedDays, restAreas: options.restAreas });
   const totalDistanceMeters = maps.distance.value;
   const drivingHours = timing.drivingHours;
   const schedule = timing.schedule;
@@ -132,14 +137,17 @@ export function buildMapsRoutePlan(maps: DirectionsResult, options: MapsRoutePla
 
   const breakTargets: MapsBreakTarget[] = schedule.rests.map(item => {
     const thresholdDistanceMeters = totalDistanceMeters * item.driveThresholdHours / drivingHours;
-    const coordinate = axis.coordinateAt(thresholdDistanceMeters);
+    const area = item.stopId ? timing.restAreasById.get(item.stopId)?.area : undefined;
+    const coordinate = area ? { lat: area.lat, lng: area.lng } : axis.coordinateAt(thresholdDistanceMeters);
     const thresholdLabel = formatHours(item.driveThresholdHours);
     const isDailyRest = item.kind === 'daily_rest';
+    const place = area ? `CEVA güvenli mola alanı · ${area.name}` : 'Planlama noktası';
     return {
       kind: item.kind,
       name: isDailyRest
-        ? `Planlama noktası · 11 sa günlük dinlenme (${thresholdLabel} modellenen sürüşten sonra)`
-        : `Planlama noktası · 45 dk ara (${thresholdLabel} modellenen sürüşten sonra)`,
+        ? `${place} · 11 sa günlük dinlenme (${thresholdLabel} modellenen sürüşten sonra)`
+        : `${place} · 45 dk ara (${thresholdLabel} modellenen sürüşten sonra)`,
+      ...(area ? { restArea: area } : {}),
       driveThresholdHours: item.driveThresholdHours,
       thresholdDistanceMeters,
       ...(coordinate ? { coordinate } : {}),
@@ -163,6 +171,7 @@ export function buildMapsRoutePlan(maps: DirectionsResult, options: MapsRoutePla
   const breakNodes: RouteSegmentNode[] = breakTargets.map(target => ({
     name: target.name,
     type: 'break',
+    ...(target.restArea ? { rawType: 'ceva_safe_rest_area', detail: [target.restArea.address, target.restArea.city].filter(Boolean).join(', ') } : {}),
     distanceFromStart: `${Math.round(target.thresholdDistanceMeters / 1000)} km`,
     timeFromStart: formatHours(target.timeFromStartHours)
   }));
